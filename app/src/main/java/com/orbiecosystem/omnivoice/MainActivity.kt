@@ -210,6 +210,7 @@ class MainActivity : Activity() {
 
         studio.addView(text("Tu estudio, en tu teléfono.", 21f, true))
         studio.addView(text("Crea audio local sin enviar tu voz a la nube.", 13f, false))
+        studio.addView(action("Mis audios · Reproductor e historial", true) { openAudioStudio(null) })
         studio.addView(space(14))
         val composer = card(studio, "01  ·  Crear audio", "Escribe lo que quieres escuchar.")
         targetText = edit("Texto a sintetizar", 5)
@@ -235,12 +236,12 @@ class MainActivity : Activity() {
         cloneCard.addView(consent)
         generate = action("Generar voz clonada", true) { generateClone() }
         cloneCard.addView(generate)
-        play = action("Escuchar clonación") { outputFile?.let { playFile(it, "resultado clonado") } }.apply { isEnabled = false }
+        play = action("Abrir audio clonado · Escuchar y editar") { openAudioStudio(outputFile) }.apply { isEnabled = false }
         cloneCard.addView(play)
 
         val ttsCard = card(studio, "03  ·  Síntesis libre", "Genera una voz sin referencia.")
         generateAuto = action("Generar voz sin referencia") { generateAutoVoice() }
-        playAuto = action("Escuchar síntesis") { autoVoiceFile?.let { playFile(it, "auto-voice") } }.apply { isEnabled = false }
+        playAuto = action("Abrir síntesis · Escuchar y editar") { openAudioStudio(autoVoiceFile) }.apply { isEnabled = false }
         ttsCard.addView(generateAuto)
         ttsCard.addView(playAuto)
 
@@ -258,7 +259,7 @@ class MainActivity : Activity() {
         voice.addView(text("Mi voz de referencia", 21f, true))
         voice.addView(text("Graba, escucha y revisa la transcripción automática.", 13f, false))
         voice.addView(space(14))
-        val referenceCard = card(voice, "Referencia actual", "Muestra recomendada: 5–8 segundos de voz limpia.")
+        val referenceCard = card(voice, "Referencia actual", "Muestra recomendada: 5–12 s. Referencia completa hasta 20 s en prueba.")
         refLabel = text("Referencia: no seleccionada", 14f, true)
         referenceCard.addView(refLabel)
         recButton = action("Grabar referencia", true) { startRecording() }
@@ -592,7 +593,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(8))
         }
-        fields.addView(text("El audio tiene %.1f s. El motor móvil validado admite 2–12 s. Elige una parte; tu archivo original no se modifica.".format(seconds), 14f, false))
+        fields.addView(text("El audio tiene %.1f s. El perfil validado admite 2–12 s. Hasta 20 s puedes probar el audio completo de forma experimental. El original no se modifica.".format(seconds), 14f, false))
         fun number(label: String, initial: String): EditText {
             fields.addView(text(label, 13f, true))
             return EditText(this).apply {
@@ -608,6 +609,9 @@ class MainActivity : Activity() {
             .setView(fields)
             .setNegativeButton("Cancelar") { _, _ -> importingReference = false; updateAsrStatus("Importación cancelada.") }
             .setPositiveButton("Usar fragmento", null)
+            .apply {
+                if (seconds <= 20.0) setNeutralButton("Usar completo") { _, _ -> saveImportedReference(audio, 0, audio.samples.size) }
+            }
             .create()
         dialog.setOnCancelListener { importingReference = false; updateAsrStatus("Importación cancelada.") }
         dialog.setOnShowListener {
@@ -873,6 +877,12 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun openAudioStudio(file: File?) {
+        startActivity(Intent(this, AudioStudioActivity::class.java).apply {
+            file?.let { putExtra("output_path", it.absolutePath) }
+        })
+    }
+
     private fun playFile(file: File, label: String) {
         try {
             require(file.isFile) { "Archivo no encontrado" }
@@ -916,6 +926,11 @@ class MainActivity : Activity() {
             val f = File(path)
             if (f.isFile) setReference(f, "Referencia restaurada")
         }
+        val savedOutputs = File(filesDir, "outputs").listFiles().orEmpty().filter { it.isFile && it.length() > 44 }
+        outputFile = savedOutputs.filter { it.name.startsWith("orbi_omnivoice_") && it.extension == "wav" }.maxByOrNull { it.lastModified() }
+        autoVoiceFile = savedOutputs.filter { it.name.startsWith("auto_voice_") && it.extension == "wav" }.maxByOrNull { it.lastModified() }
+        play.isEnabled = outputFile != null
+        playAuto.isEnabled = autoVoiceFile != null
         val savedStatus = prefs.getString(KEY_STATUS, null)
         if (!savedStatus.isNullOrBlank()) status.text = savedStatus
     }
