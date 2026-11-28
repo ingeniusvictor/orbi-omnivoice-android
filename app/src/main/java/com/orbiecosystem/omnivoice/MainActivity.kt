@@ -71,6 +71,8 @@ class MainActivity : Activity() {
 
     private val pickWavCode = 7001
     private val recordPermissionCode = 7002
+    private val exportReferenceCode = 7003
+    private var exportReferenceFile: File? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -266,6 +268,7 @@ class MainActivity : Activity() {
         referenceCard.addView(action("Importar audio · WhatsApp / archivos", true) { pickWav() })
         playReference = action("Escuchar referencia") { referenceFile?.let { playFile(it, "referencia") } }.apply { isEnabled = false }
         referenceCard.addView(playReference)
+        referenceCard.addView(action("Exportar referencia WAV") { exportReference() })
         referenceCard.addView(text("WAV, OGG/OPUS, MP3, M4A y otros formatos que Android pueda decodificar. También puedes compartir un audio desde WhatsApp a ORBI Voice.", 12f, false))
         val transcriptCard = card(voice, "Transcripción", "Whisper local · Corrige solo si hace falta.")
         refText = edit("La transcripción aparecerá aquí…", 4)
@@ -522,9 +525,36 @@ class MainActivity : Activity() {
         copyReference(uri)
     }
 
+    private fun exportReference() {
+        val ref = referenceFile ?: run { toast("Primero prepara una referencia."); return }
+        if (importingReference || isRecording) { toast("Termina de preparar la referencia."); return }
+        exportReferenceFile = ref
+        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/wav"
+            putExtra(Intent.EXTRA_TITLE, "ORBI_referencia.wav")
+        }, exportReferenceCode)
+    }
+
     @Deprecated("legacy result API kept for min-dependency spike")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == exportReferenceCode) {
+            val ref = exportReferenceFile
+            exportReferenceFile = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && ref != null && uri != null) {
+                work.execute {
+                    try {
+                        contentResolver.openOutputStream(uri, "w")?.use { out ->
+                            ref.inputStream().use { input -> input.copyTo(out) }
+                        } ?: error("No se pudo abrir el destino.")
+                        ui { toast("Referencia WAV exportada.") }
+                    } catch (t: Throwable) { ui { toast("Error al exportar: ${t.message}") } }
+                }
+            }
+            return
+        }
         if (requestCode == pickWavCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             copyReference(uri)
