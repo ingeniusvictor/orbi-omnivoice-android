@@ -15,7 +15,7 @@ import java.util.UUID
 object ReferenceAudioImport {
     private const val MAX_BYTES = 32L * 1024 * 1024
     const val MAX_SECONDS = 60
-    const val ENGINE_SECONDS = 12
+    const val ENGINE_SECONDS = 20
 
     fun read(context: Context, uri: Uri): WavData {
         val source = File(context.cacheDir, "import_${UUID.randomUUID()}.audio")
