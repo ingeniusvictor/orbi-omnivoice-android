@@ -33,13 +33,38 @@ object ReferenceAudioImport {
                     }
                 }
             } ?: error("No se pudo abrir el archivo.")
-            val wav = try { WavIO.readPcm16(source) } catch (_: Exception) { null }
+            val wav = try { if (safePcmWav(source)) WavIO.readPcm16(source) else null } catch (_: Exception) { null }
             val data = wav ?: decode(source)
             require(data.sampleRate in 8000..192000) { "Frecuencia de audio no compatible." }
             val seconds = data.samples.size.toDouble() / data.sampleRate
             require(seconds in 2.0..MAX_SECONDS.toDouble()) { "Selecciona un audio de 2 a 60 segundos." }
             return data
         } finally { source.delete() }
+    }
+
+    // Validate RIFF chunk boundaries before the legacy PCM reader handles an external file.
+    private fun safePcmWav(source: File): Boolean {
+        java.io.RandomAccessFile(source, "r").use { f ->
+            if (f.length() < 44) return false
+            fun tag(): String = String(ByteArray(4).also { f.readFully(it) }, Charsets.US_ASCII)
+            fun size(): Long = java.lang.Integer.reverseBytes(f.readInt()).toLong() and 0xffffffffL
+            if (tag() != "RIFF") return false
+            if (size() + 8 > f.length() || tag() != "WAVE") return false
+            var fmt = false
+            while (f.filePointer + 8 <= f.length()) {
+                val id = tag()
+                val n = size()
+                val next = f.filePointer + n + (n and 1L)
+                if (next > f.length() || n > Int.MAX_VALUE) return false
+                if (id == "fmt ") {
+                    if (n < 16) return false
+                    fmt = true
+                }
+                if (id == "data") return fmt && n > 0
+                f.seek(next)
+            }
+            return false
+        }
     }
 
     private fun decode(source: File): WavData {
