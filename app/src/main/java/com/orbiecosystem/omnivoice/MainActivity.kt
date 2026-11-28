@@ -176,6 +176,11 @@ class MainActivity : Activity() {
         }
         val navButtons = mutableListOf<Button>()
         fun selectPage(index: Int) {
+            currentFocus?.let { focused ->
+                (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                    .hideSoftInputFromWindow(focused.windowToken, 0)
+                focused.clearFocus()
+            }
             pages.forEachIndexed { i, scroll -> scroll.visibility = if (i == index) View.VISIBLE else View.GONE }
             navButtons.forEachIndexed { i, b ->
                 b.isSelected = i == index
@@ -839,7 +844,6 @@ class MainActivity : Activity() {
 
     private fun spinner(items: List<String>): Spinner =
         Spinner(this).apply {
-            background = rounded(BG, 12, BORDER)
             minimumHeight = dp(48)
             setPadding(dp(8), 0, dp(8), 0)
             adapter = ArrayAdapter(
