@@ -42,6 +42,9 @@ class MainActivity : Activity() {
         }
     }
 
+    private lateinit var modelBadge: TextView
+    private lateinit var activityText: TextView
+    private lateinit var inferenceProgress: ProgressBar
     private lateinit var status: TextView
     private lateinit var deviceText: TextView
     private lateinit var progress: ProgressBar
@@ -114,183 +117,233 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi(): View {
-        val scroll = ScrollView(this)
-        val root = LinearLayout(this).apply {
+        val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(16), dp(18), dp(28))
-            setBackgroundColor(Color.rgb(245, 248, 250))
+            setBackgroundColor(BG)
         }
-        scroll.addView(root)
+        shell.setOnApplyWindowInsetsListener { view, insets ->
+            @Suppress("DEPRECATION")
+            view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            insets
+        }
 
-        root.addView(text("ORBI Voice", 26f, true))
-        root.addView(text("by ORBI Ecosystem · Android ${versionName()} · Español (es) · AUTO", 14f, false))
-        root.addView(space(10))
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(12))
+        }
+        header.addView(text("ORBI  /  ECOSYSTEM", 11f, true).apply {
+            setTextColor(ACCENT)
+            letterSpacing = 0.16f
+        })
+        header.addView(text("Voice Studio", 30f, true))
+        header.addView(text("IA LOCAL  ·  ESPAÑOL  ·  ANDROID", 11f, false).apply { letterSpacing = 0.09f })
+        modelBadge = text("Comprobando motor…", 12f, true).apply {
+            setTextColor(ACCENT)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rounded(PANEL, 12, BORDER)
+        }
+        header.addView(space(8))
+        header.addView(modelBadge)
+        shell.addView(header)
 
-        root.addView(section("1 · Device Readiness"))
-        deviceText = TextView(this).apply { textSize = 14f }
-        root.addView(deviceText)
-        val battery = Button(this).apply {
-            text = "Ajustes de batería / segundo plano"
-            setOnClickListener {
-                try {
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:$packageName")
-                        )
-                    )
-                } catch (_: Throwable) {
-                    startActivity(Intent(Settings.ACTION_SETTINGS))
-                }
+        val viewport = FrameLayout(this)
+        shell.addView(viewport, LinearLayout.LayoutParams(-1, 0, 1f))
+        val pages = mutableListOf<ScrollView>()
+        fun page(): LinearLayout {
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(6), dp(20), dp(24))
+            }
+            val scroll = ScrollView(this).apply {
+                isFillViewport = true
+                clipToPadding = false
+                addView(content)
+                visibility = View.GONE
+            }
+            viewport.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+            pages.add(scroll)
+            return content
+        }
+        val studio = page()
+        val voice = page()
+        val tools = page()
+
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), dp(6), dp(12), dp(8))
+            background = rounded(PANEL, 0, BORDER)
+        }
+        val navButtons = mutableListOf<Button>()
+        fun selectPage(index: Int) {
+            pages.forEachIndexed { i, scroll -> scroll.visibility = if (i == index) View.VISIBLE else View.GONE }
+            navButtons.forEachIndexed { i, b ->
+                b.isSelected = i == index
+                b.setTextColor(if (i == index) ACCENT else MUTED)
+                b.background = rounded(if (i == index) SELECTED else PANEL, 12)
             }
         }
-        root.addView(battery)
-        root.addView(space(12))
-
-        root.addView(section("2 · Model Pack"))
-        val dl = Button(this).apply {
-            text = "Descargar / reanudar modelos"
-            setOnClickListener { startDownload() }
+        listOf("Estudio", "Mi voz", "Ajustes").forEachIndexed { i, label ->
+            val b = action(label) { selectPage(i) }.apply {
+                textSize = 13f
+                minHeight = dp(48)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            }
+            navButtons.add(b)
+            nav.addView(b, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            })
         }
-        root.addView(dl)
-        val verify = Button(this).apply {
-            text = "Verificar modelos"
-            setOnClickListener { refreshModelState() }
-        }
-        root.addView(verify)
+        shell.addView(nav)
+        selectPage(0)
 
+        studio.addView(text("Tu estudio, en tu teléfono.", 21f, true))
+        studio.addView(text("Crea audio local sin enviar tu voz a la nube.", 13f, false))
+        studio.addView(space(14))
+        val composer = card(studio, "01  ·  Crear audio", "Escribe lo que quieres escuchar.")
+        targetText = edit("Texto a sintetizar", 5)
+        composer.addView(targetText)
+        composer.addView(space(10))
+        steps = spinner(listOf("4", "8", "16", "32")).apply { setSelection(3) }
+        composer.addView(labelled("Pasos de calidad  ·  32 = mayor refinamiento", steps))
+        composer.addView(text("Más pasos pueden mejorar la voz, pero tardan más.", 12f, false))
+        speed = spinner(listOf("0.75", "0.90", "1.00", "1.10", "1.25")).apply { setSelection(2) }
+        composer.addView(labelled("Velocidad de habla", speed))
+        composer.addView(space(10))
+
+        val cloneCard = card(studio, "02  ·  Clonar mi voz", "Selecciona o graba una referencia desde Mi voz.")
+        val openVoice = action("Preparar voz de referencia") { selectPage(1) }
+        cloneCard.addView(openVoice)
+        consent = CheckBox(this).apply {
+            text = "Tengo autorización para utilizar esta voz. Uso I+D no comercial."
+            textSize = 13f
+            setTextColor(INK)
+            buttonTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            minHeight = dp(48)
+        }
+        cloneCard.addView(consent)
+        generate = action("Generar voz clonada", true) { generateClone() }
+        cloneCard.addView(generate)
+        play = action("Escuchar clonación") { outputFile?.let { playFile(it, "resultado clonado") } }.apply { isEnabled = false }
+        cloneCard.addView(play)
+
+        val ttsCard = card(studio, "03  ·  Síntesis libre", "Genera una voz sin referencia.")
+        generateAuto = action("Generar voz sin referencia") { generateAutoVoice() }
+        playAuto = action("Escuchar síntesis") { autoVoiceFile?.let { playFile(it, "auto-voice") } }.apply { isEnabled = false }
+        ttsCard.addView(generateAuto)
+        ttsCard.addView(playAuto)
+
+        val activityCard = card(studio, "Actividad", "Las salidas se exportan a Descargas / ORBI Voice.")
+        activityText = text("Listo para crear audio", 14f, true)
+        activityCard.addView(activityText)
+        inferenceProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            visibility = View.GONE
+        }
+        activityCard.addView(inferenceProgress, LinearLayout.LayoutParams(-1, dp(6)))
+        activityCard.addView(action("Ver registro técnico") { selectPage(2) })
+
+        voice.addView(text("Mi voz de referencia", 21f, true))
+        voice.addView(text("Graba, escucha y revisa la transcripción automática.", 13f, false))
+        voice.addView(space(14))
+        val referenceCard = card(voice, "Referencia actual", "Muestra recomendada: 5–8 segundos de voz limpia.")
+        refLabel = text("Referencia: no seleccionada", 14f, true)
+        referenceCard.addView(refLabel)
+        recButton = action("Grabar referencia", true) { startRecording() }
+        stopButton = action("Detener grabación") { stopRecording() }.apply { isEnabled = false }
+        referenceCard.addView(recButton)
+        referenceCard.addView(stopButton)
+        referenceCard.addView(action("Importar audio WAV") { pickWav() })
+        playReference = action("Escuchar referencia") { referenceFile?.let { playFile(it, "referencia") } }.apply { isEnabled = false }
+        referenceCard.addView(playReference)
+        val transcriptCard = card(voice, "Transcripción", "Whisper local · Corrige solo si hace falta.")
+        refText = edit("La transcripción aparecerá aquí…", 4)
+        transcriptCard.addView(refText)
+        asrStatus = text("La transcripción se inicia después de grabar o importar.", 12f, false)
+        transcriptCard.addView(asrStatus)
+        transcriptCard.addView(action("Volver al estudio", true) { persistUiState(); selectPage(0) })
+
+        tools.addView(text("Ajustes y motor", 21f, true))
+        tools.addView(text("Configuración, modelos y diagnóstico avanzado.", 13f, false))
+        tools.addView(space(14))
+        val modelsCard = card(tools, "Motor local", "Los modelos se guardan en el teléfono.")
+        modelsCard.addView(action("Descargar / reanudar modelos") { startDownload() })
+        modelsCard.addView(action("Verificar modelos") { refreshModelState() })
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(ACCENT)
             visibility = View.GONE
         }
-        root.addView(progress, LinearLayout.LayoutParams(-1, dp(18)))
-        root.addView(space(12))
-
-        root.addView(section("3 · Reference Voice"))
-        refLabel = text("Referencia: no seleccionada", 14f, false)
-        root.addView(refLabel)
-
-        val recordRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        recButton = Button(this).apply {
-            text = "● Grabar"
-            setOnClickListener { startRecording() }
-        }
-        stopButton = Button(this).apply {
-            text = "■ Detener"
-            isEnabled = false
-            setOnClickListener { stopRecording() }
-        }
-        val pick = Button(this).apply {
-            text = "Elegir WAV"
-            setOnClickListener { pickWav() }
-        }
-        recordRow.addView(recButton, LinearLayout.LayoutParams(0, -2, 1f))
-        recordRow.addView(stopButton, LinearLayout.LayoutParams(0, -2, 1f))
-        recordRow.addView(pick, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(recordRow)
-
-        playReference = Button(this).apply {
-            text = "▶ Escuchar referencia"
-            isEnabled = false
-            setOnClickListener { referenceFile?.let { playFile(it, "referencia") } }
-        }
-        root.addView(playReference)
-
-        refText = edit("Transcripción de referencia · automática y editable", 3)
-        root.addView(refText)
-        asrStatus = text("ASR: se ejecuta después de detener la grabación, sin competir por el micrófono.", 12f, false)
-        root.addView(asrStatus)
-        root.addView(text("Recomendado: 5–8 s, voz limpia, sin música. Corrige solo si una palabra quedó mal.", 12f, false))
-
-        val diagnosticRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        roundTrip = Button(this).apply {
-            text = "Diagnóstico · TEST CODEC"
-            isEnabled = false
-            setOnClickListener { runRoundTrip() }
-        }
-        playRoundTrip = Button(this).apply {
-            text = "▶ Codec reconstruido"
-            isEnabled = false
-            setOnClickListener { roundTripFile?.let { playFile(it, "round-trip") } }
-        }
-        diagnosticRow.addView(roundTrip, LinearLayout.LayoutParams(0, -2, 1f))
-        diagnosticRow.addView(playRoundTrip, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(diagnosticRow)
-        root.addView(space(12))
-
-        root.addView(section("4 · Synthesis"))
-        root.addView(text("Idioma: Español · es", 13f, true))
-        targetText = edit("Texto a sintetizar", 4).apply {
-            setText("Hola, soy Víctor. Esta es una prueba de clonación de voz realizada directamente desde mi teléfono.")
-        }
-        root.addView(targetText)
-
+        modelsCard.addView(progress, LinearLayout.LayoutParams(-1, dp(8)))
+        val advanced = card(tools, "Ajustes avanzados", "Conserva CPU y AUTO si no estás realizando pruebas.")
         backend = spinner(listOf("CPU", "XNNPACK", "NNAPI")).apply { setSelection(0) }
-        root.addView(labelled("Backend", backend))
-
-        steps = spinner(listOf("4", "8", "16", "32")).apply { setSelection(3) }
-        root.addView(labelled("Inference steps", steps))
-
+        advanced.addView(labelled("Motor de ejecución", backend))
         duration = spinner(listOf("AUTO", "1.0", "1.5", "2.0", "3.0", "5.0")).apply { setSelection(0) }
-        root.addView(labelled("Duración (AUTO recomendado; manual = avanzado)", duration))
-
-        speed = spinner(listOf("0.75", "0.90", "1.00", "1.10", "1.25")).apply { setSelection(2) }
-        root.addView(labelled("Velocidad (1.00 = normal; <1 lento; >1 rápido)", speed))
-
-        root.addView(space(8))
-        generateAuto = Button(this).apply {
-            text = "GENERAR TTS SIN REFERENCIA"
-            setOnClickListener { generateAutoVoice() }
-        }
-        root.addView(generateAuto)
-        playAuto = Button(this).apply {
-            text = "▶ Reproducir TTS sin referencia"
-            isEnabled = false
-            setOnClickListener { autoVoiceFile?.let { playFile(it, "auto-voice") } }
-        }
-        root.addView(playAuto)
-
-        root.addView(space(8))
-        consent = CheckBox(this).apply {
-            text = "Confirmo que tengo autorización para clonar esta voz y que este build es solo I+D no comercial."
-        }
-        root.addView(consent)
-
-        generate = Button(this).apply {
-            text = "GENERAR VOZ CLONADA"
-            setOnClickListener { generateClone() }
-        }
-        root.addView(generate)
-
-        play = Button(this).apply {
-            text = "▶ Reproducir resultado clonado"
-            isEnabled = false
-            setOnClickListener { outputFile?.let { playFile(it, "resultado clonado") } }
-        }
-        root.addView(play)
-
-        root.addView(space(14))
-        root.addView(section("5 · Evidence / Status"))
-        status = TextView(this).apply {
-            textSize = 13f
+        advanced.addView(labelled("Duración de salida", duration))
+        val device = card(tools, "Dispositivo", "Inferencia en segundo plano.")
+        deviceText = text("", 13f, false)
+        device.addView(deviceText)
+        device.addView(action("Batería y segundo plano") {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } catch (_: Throwable) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+        })
+        val diagnostic = card(tools, "Diagnóstico técnico", "Herramientas de desarrollo · no necesarias para clonar.")
+        roundTrip = action("Comprobar codec Higgs") { runRoundTrip() }.apply { isEnabled = false }
+        playRoundTrip = action("Escuchar codec reconstruido") { roundTripFile?.let { playFile(it, "round-trip") } }.apply { isEnabled = false }
+        diagnostic.addView(roundTrip)
+        diagnostic.addView(playRoundTrip)
+        status = text("READY", 12f, false).apply {
             setTextIsSelectable(true)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            setBackgroundColor(Color.rgb(232, 238, 242))
-            text = "READY"
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(BG, 10)
         }
-        root.addView(status, LinearLayout.LayoutParams(-1, -2))
+        diagnostic.addView(status)
+        tools.addView(text("ORBI Voice · ${versionName()} · Edición I+D\nOmniVoice · Whisper / Sherpa-ONNX", 11f, false))
+        return shell
+    }
 
-        root.addView(space(14))
-        root.addView(text(
-            "Flujo normal: grabar → detener → ASR del WAV → revisar texto → AUTO → clonar. " +
-                "La generación de voz corre en un servicio dedicado :inference, separado de la interfaz y protegido con Foreground Service + WakeLock. " +
-                "Las salidas WAV se publican en Descargas/ORBI Voice.\n\n" +
-                "TEST CODEC queda solo como diagnóstico. Licencia: laboratorio I+D; los pesos no se redistribuyen dentro del APK.",
-            12f, false
-        ))
+    private fun rounded(color: Int, radius: Int, stroke: Int? = null): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+            if (stroke != null) setStroke(dp(1), stroke)
+        }
 
-        return scroll
+    private fun action(label: String, primary: Boolean = false, onClick: () -> Unit): Button =
+        Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 14f
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setTextColor(android.content.res.ColorStateList(
+                arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                intArrayOf(MUTED, if (primary) BG else INK)
+            ))
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(-android.R.attr.state_enabled), rounded(SELECTED, 12))
+                addState(intArrayOf(android.R.attr.state_pressed), rounded(if (primary) 0xFF49B9B6.toInt() else SELECTED, 12))
+                addState(intArrayOf(), rounded(if (primary) ACCENT else SELECTED, 12, if (primary) null else BORDER))
+            }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, dp(6), 0, 0) }
+            setOnClickListener { onClick() }
+        }
+
+    private fun card(parent: LinearLayout, title: String, subtitle: String): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = rounded(PANEL, 20, BORDER)
+        }
+        box.addView(text(title, 17f, true))
+        box.addView(text(subtitle, 12f, false))
+        box.addView(space(10))
+        parent.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        return box
     }
 
     private fun showDevice() {
@@ -302,6 +355,8 @@ class MainActivity : Activity() {
     private fun refreshModelState() {
         val ok = ModelCatalog.isComplete(filesDir)
         val missing = ModelCatalog.describeMissing(filesDir)
+        modelBadge.text = if (ok) "● Motor local listo" else "○ Modelos pendientes · ${missing.size} archivos"
+        modelBadge.setTextColor(if (ok) ACCENT else 0xFFFFC078.toInt())
         progress.visibility = View.GONE
         appendStatus(
             if (ok) "MODEL PACK: READY"
@@ -312,6 +367,7 @@ class MainActivity : Activity() {
     private fun setInferenceButtons(enabled: Boolean) {
         generate.isEnabled = enabled
         generateAuto.isEnabled = enabled
+        inferenceProgress.visibility = if (enabled) View.GONE else View.VISIBLE
     }
 
     private fun updateAsrStatus(message: String) {
@@ -744,6 +800,7 @@ class MainActivity : Activity() {
         val lines = (status.text.toString() + "\n" + s).lines()
         val tail = lines.takeLast(110).joinToString("\n")
         status.text = tail
+        if (::activityText.isInitialized) activityText.text = s.take(240)
         prefs.edit().putString(KEY_STATUS, tail).apply()
     }
 
@@ -760,6 +817,7 @@ class MainActivity : Activity() {
         TextView(this).apply {
             text = s
             textSize = size
+            setTextColor(if (bold) INK else MUTED)
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
 
@@ -771,11 +829,19 @@ class MainActivity : Activity() {
             hint = hintText
             minLines = lines
             gravity = Gravity.TOP
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setTextColor(INK)
+            setHintTextColor(MUTED)
+            textSize = 15f
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            background = rounded(BG, 12, BORDER)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
         }
 
     private fun spinner(items: List<String>): Spinner =
         Spinner(this).apply {
+            background = rounded(BG, 12, BORDER)
+            minimumHeight = dp(48)
+            setPadding(dp(8), 0, dp(8), 0)
             adapter = ArrayAdapter(
                 this@MainActivity,
                 android.R.layout.simple_spinner_dropdown_item,
@@ -808,6 +874,13 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        private val BG = 0xFF10151E.toInt()
+        private val PANEL = 0xFF192330.toInt()
+        private val BORDER = 0xFF334354.toInt()
+        private val SELECTED = 0xFF253746.toInt()
+        private val ACCENT = 0xFF65D5D1.toInt()
+        private val INK = 0xFFE9EFF8.toInt()
+        private val MUTED = 0xFFA5B3C5.toInt()
         private const val KEY_REFERENCE = "reference_path"
         private const val KEY_REF_TEXT = "reference_text"
         private const val KEY_TARGET = "target_text"
