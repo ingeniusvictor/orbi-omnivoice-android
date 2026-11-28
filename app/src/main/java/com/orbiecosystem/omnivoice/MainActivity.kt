@@ -259,7 +259,7 @@ class MainActivity : Activity() {
         voice.addView(text("Mi voz de referencia", 21f, true))
         voice.addView(text("Graba, escucha y revisa la transcripción automática.", 13f, false))
         voice.addView(space(14))
-        val referenceCard = card(voice, "Referencia actual", "Muestra recomendada: 5–12 s. Referencia completa hasta 20 s en prueba.")
+        val referenceCard = card(voice, "Referencia actual", "Importación completa automática hasta 20 s. Más de 12 s: perfil experimental.")
         refLabel = text("Referencia: no seleccionada", 14f, true)
         referenceCard.addView(refLabel)
         recButton = action("Grabar referencia", true) { startRecording() }
@@ -593,7 +593,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(8))
         }
-        fields.addView(text("El audio tiene %.1f s. El perfil validado admite 2–12 s. Hasta 20 s puedes probar el audio completo de forma experimental. El original no se modifica.".format(seconds), 14f, false))
+        fields.addView(text("El audio tiene %.1f s y supera el límite actual de 20 s. Selecciona un fragmento de 2–20 s. El original no se modifica.".format(seconds), 14f, false))
         fun number(label: String, initial: String): EditText {
             fields.addView(text(label, 13f, true))
             return EditText(this).apply {
@@ -603,23 +603,20 @@ class MainActivity : Activity() {
             }
         }
         val from = number("Inicio (segundos)", "0")
-        val length = number("Duración (2–12 segundos)", "12")
+        val length = number("Duración (2–20 segundos)", "20")
         val dialog = android.app.AlertDialog.Builder(this)
             .setTitle("Seleccionar referencia")
             .setView(fields)
             .setNegativeButton("Cancelar") { _, _ -> importingReference = false; updateAsrStatus("Importación cancelada.") }
             .setPositiveButton("Usar fragmento", null)
-            .apply {
-                if (seconds <= 20.0) setNeutralButton("Usar completo") { _, _ -> saveImportedReference(audio, 0, audio.samples.size) }
-            }
             .create()
         dialog.setOnCancelListener { importingReference = false; updateAsrStatus("Importación cancelada.") }
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val start = from.text.toString().replace(',', '.').toDoubleOrNull()
                 val len = length.text.toString().replace(',', '.').toDoubleOrNull()
-                if (start == null || len == null || !start.isFinite() || !len.isFinite() || start < 0 || len !in 2.0..12.0 || start + len > seconds + 0.00001) {
-                    toast("Elige un fragmento válido de 2–12 s dentro del audio.")
+                if (start == null || len == null || !start.isFinite() || !len.isFinite() || start < 0 || len !in 2.0..ReferenceAudioImport.ENGINE_SECONDS.toDouble() || start + len > seconds + 0.00001) {
+                    toast("Elige un fragmento válido de 2–20 s dentro del audio.")
                 } else {
                     val a = (start * audio.sampleRate).toInt()
                     val b = (a + (len * audio.sampleRate).toInt()).coerceAtMost(audio.samples.size)
@@ -641,7 +638,7 @@ class MainActivity : Activity() {
                     asrController?.cancel()
                     refText.setText("")
                     consent.isChecked = false
-                    setReference(f, "Audio importado")
+                    setReference(f, if (samples.size.toDouble() / audio.sampleRate > 12.0) "Audio importado · referencia larga experimental" else "Audio importado")
                     prefs.edit().putString(KEY_REFERENCE, f.absolutePath).putString(KEY_REF_TEXT, "").apply()
                     importingReference = false
                     updateAsrStatus("ASR: transcribiendo audio importado…")
