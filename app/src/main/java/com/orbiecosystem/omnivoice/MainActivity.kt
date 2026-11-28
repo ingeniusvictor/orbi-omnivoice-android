@@ -29,6 +29,8 @@ class MainActivity : Activity() {
     private var downloader: ModelDownloader? = null
     private var player: MediaPlayer? = null
     private var isRecording = false
+    private var importingReference = false
+    private lateinit var openVoicePage: () -> Unit
     private var asrController: ReferenceAsrController? = null
     private var lastInferenceMessage: String? = null
 
@@ -95,6 +97,7 @@ class MainActivity : Activity() {
 
         restoreSession()
         syncInferenceState()
+        if (savedInstanceState == null) handleSharedAudio(intent)
     }
 
     override fun onResume() {
@@ -201,6 +204,7 @@ class MainActivity : Activity() {
         }
         shell.addView(nav)
         selectPage(0)
+        openVoicePage = { selectPage(1) }
 
         studio.addView(text("Tu estudio, en tu teléfono.", 21f, true))
         studio.addView(text("Crea audio local sin enviar tu voz a la nube.", 13f, false))
@@ -259,9 +263,10 @@ class MainActivity : Activity() {
         stopButton = action("Detener grabación") { stopRecording() }.apply { isEnabled = false }
         referenceCard.addView(recButton)
         referenceCard.addView(stopButton)
-        referenceCard.addView(action("Importar audio WAV") { pickWav() })
+        referenceCard.addView(action("Importar audio · WhatsApp / archivos", true) { pickWav() })
         playReference = action("Escuchar referencia") { referenceFile?.let { playFile(it, "referencia") } }.apply { isEnabled = false }
         referenceCard.addView(playReference)
+        referenceCard.addView(text("WAV, OGG/OPUS, MP3, M4A y otros formatos que Android pueda decodificar. También puedes compartir un audio desde WhatsApp a ORBI Voice.", 12f, false))
         val transcriptCard = card(voice, "Transcripción", "Whisper local · Corrige solo si hace falta.")
         refText = edit("La transcripción aparecerá aquí…", 4)
         transcriptCard.addView(refText)
@@ -413,6 +418,7 @@ class MainActivity : Activity() {
     }
 
     private fun startRecording() {
+        if (importingReference || InferenceJobStore.read(this)?.state == InferenceJobStore.STATE_RUNNING) { toast("Espera a que termine el proceso actual."); return }
         if (isRecording) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), recordPermissionCode)
@@ -482,12 +488,38 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun canImport(): Boolean {
+        if (importingReference || isRecording || InferenceJobStore.read(this)?.state == InferenceJobStore.STATE_RUNNING) {
+            toast("Espera a que termine el proceso actual.")
+            return false
+        }
+        return true
+    }
+
     private fun pickWav() {
+        if (!canImport()) return
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            type = "audio/wav"
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "application/ogg", "application/octet-stream"))
             addCategory(Intent.CATEGORY_OPENABLE)
         }
         startActivityForResult(i, pickWavCode)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSharedAudio(intent)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handleSharedAudio(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_SEND) return
+        val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            ?: incoming.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            ?: return
+        if (uri.scheme != "content") { toast("Selecciona un archivo de audio válido."); return }
+        copyReference(uri)
     }
 
     @Deprecated("legacy result API kept for min-dependency spike")
@@ -495,31 +527,96 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == pickWavCode && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            work.execute { copyReference(uri) }
+            copyReference(uri)
         }
     }
 
     private fun copyReference(uri: Uri) {
-        try {
+        if (!canImport()) return
+        importingReference = true
+        openVoicePage()
+        updateAsrStatus("Importando audio localmente…")
+        work.execute {
+            try {
+                val audio = ReferenceAudioImport.read(this, uri)
+                ui {
+                    val seconds = audio.samples.size.toDouble() / audio.sampleRate
+                    if (seconds <= ReferenceAudioImport.ENGINE_SECONDS) {
+                        saveImportedReference(audio, 0, audio.samples.size)
+                    } else {
+                        chooseReferenceExcerpt(audio, seconds)
+                    }
+                }
+            } catch (t: Throwable) {
+                ui {
+                    importingReference = false
+                    updateAsrStatus("No se pudo importar: ${t.message}")
+                    toast("No se pudo importar: ${t.message}")
+                }
+            }
+        }
+    }
+
+    private fun chooseReferenceExcerpt(audio: WavData, seconds: Double) {
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        fields.addView(text("El audio tiene %.1f s. El motor móvil validado admite 2–12 s. Elige una parte; tu archivo original no se modifica.".format(seconds), 14f, false))
+        fun number(label: String, initial: String): EditText {
+            fields.addView(text(label, 13f, true))
+            return EditText(this).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setText(initial)
+                fields.addView(this)
+            }
+        }
+        val from = number("Inicio (segundos)", "0")
+        val length = number("Duración (2–12 segundos)", "12")
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Seleccionar referencia")
+            .setView(fields)
+            .setNegativeButton("Cancelar") { _, _ -> importingReference = false; updateAsrStatus("Importación cancelada.") }
+            .setPositiveButton("Usar fragmento", null)
+            .create()
+        dialog.setOnCancelListener { importingReference = false; updateAsrStatus("Importación cancelada.") }
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val start = from.text.toString().replace(',', '.').toDoubleOrNull()
+                val len = length.text.toString().replace(',', '.').toDoubleOrNull()
+                if (start == null || len == null || !start.isFinite() || !len.isFinite() || start < 0 || len !in 2.0..12.0 || start + len > seconds + 0.00001) {
+                    toast("Elige un fragmento válido de 2–12 s dentro del audio.")
+                } else {
+                    val a = (start * audio.sampleRate).toInt()
+                    val b = (a + (len * audio.sampleRate).toInt()).coerceAtMost(audio.samples.size)
+                    dialog.dismiss()
+                    saveImportedReference(audio, a, b)
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun saveImportedReference(audio: WavData, start: Int, end: Int) {
+        work.execute {
             val f = File(filesDir, "references/imported_reference_${System.currentTimeMillis()}.wav")
-            f.parentFile?.mkdirs()
-            contentResolver.openInputStream(uri)!!.use { input ->
-                f.outputStream().use { input.copyTo(it) }
+            try {
+                val samples = audio.samples.copyOfRange(start, end)
+                WavIO.writePcm16(f, samples, audio.sampleRate)
+                ui {
+                    asrController?.cancel()
+                    refText.setText("")
+                    consent.isChecked = false
+                    setReference(f, "Audio importado")
+                    prefs.edit().putString(KEY_REFERENCE, f.absolutePath).putString(KEY_REF_TEXT, "").apply()
+                    importingReference = false
+                    updateAsrStatus("ASR: transcribiendo audio importado…")
+                    asrController?.transcribeFile(f)
+                }
+            } catch (t: Throwable) {
+                f.delete()
+                ui { importingReference = false; updateAsrStatus("Error al guardar: ${t.message}"); toast("No se pudo guardar el audio.") }
             }
-            val w = WavIO.readPcm16(f)
-            ui {
-                referenceFile = f
-                val sec = w.samples.size.toFloat() / w.sampleRate
-                refLabel.text = "Referencia: ${f.name} · %.1f s".format(sec)
-                playReference.isEnabled = true
-                roundTrip.isEnabled = ModelCatalog.isComplete(filesDir)
-                prefs.edit().putString(KEY_REFERENCE, f.absolutePath).apply()
-                updateAsrStatus("ASR: transcribiendo WAV importado…")
-                asrController?.transcribeFile(f)
-                appendStatus("WAV importado · %.1f s · ${w.sampleRate} Hz".format(sec))
-            }
-        } catch (t: Throwable) {
-            ui { appendStatus("IMPORT ERROR: ${t.message}") }
         }
     }
 
@@ -599,6 +696,7 @@ class MainActivity : Activity() {
     }
 
     private fun generateAutoVoice() {
+        if (importingReference || isRecording) { toast("Termina de preparar la referencia."); return }
         if (!ModelCatalog.isComplete(filesDir)) {
             toast("Primero descarga el Model Pack.")
             return
@@ -643,6 +741,7 @@ class MainActivity : Activity() {
     }
 
     private fun generateClone() {
+        if (importingReference || isRecording) { toast("Termina de preparar la referencia."); return }
         if (!consent.isChecked) {
             toast("Debes confirmar consentimiento y uso I+D.")
             return
