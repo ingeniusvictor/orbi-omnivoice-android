@@ -22,8 +22,8 @@ android {
         applicationId = "com.orbiecosystem.omnivoice.edgelab"
         minSdk = 28
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.11.0-studio-preview"
+        versionCode = 24
+        versionName = "0.11.1-audio-import"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
