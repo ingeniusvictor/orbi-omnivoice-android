@@ -19,6 +19,8 @@
         android:largeHeap="true"
         android:pageSizeCompat="enabled"
         android:label="@string/app_name"
+        android:icon="@drawable/orbi_voice_icon"
+        android:roundIcon="@drawable/orbi_voice_icon"
         android:theme="@style/AppTheme">
 
         <service
