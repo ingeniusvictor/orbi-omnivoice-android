@@ -22,8 +22,8 @@ android {
         applicationId = "com.orbiecosystem.omnivoice.edgelab"
         minSdk = 28
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.10.1-background-inference"
+        versionCode = 26
+        versionName = "0.11.3-full-reference"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

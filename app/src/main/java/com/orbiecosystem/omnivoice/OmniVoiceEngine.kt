@@ -140,9 +140,10 @@ class OmniVoiceEngine(
         val wav24 = WavIO.resampleLinear(ref.samples, ref.sampleRate, SR24)
         val wav16 = WavIO.resampleLinear(ref.samples, ref.sampleRate, SR16)
         val refDuration = wav24.size.toFloat() / SR24
-        require(refDuration in 2f..12f) {
-            "Referencia recomendada 3–10 s; recibida %.1f s".format(refDuration)
+        require(refDuration in 2f..20f) {
+            "Referencia de 2–20 s; recibida %.1f s".format(refDuration)
         }
+        if (refDuration > 12f) log("Referencia completa experimental (>12 s) · mayor consumo de memoria")
 
         var prefix = LongArray(0)
         var refFrames = 0
